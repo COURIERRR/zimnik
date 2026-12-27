@@ -1,0 +1,127 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+  <title>Зимник — ночное ралли</title>
+  <meta name="description" content="Ночное ралли по зимнему лесу в браузере: вид от третьего лица, три машины и деформация кузова." />
+  <meta name="theme-color" content="#0a0f18" />
+  <link rel="stylesheet" href="css/style.css" />
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js",
+        "three/addons/": "https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"
+      }
+    }
+  </script>
+</head>
+<body>
+  <canvas id="scene"></canvas>
+  <div id="boot">Загрузка…</div>
+
+  <div id="hud" class="hidden">
+    <div class="hud-tl">
+      <div class="big" id="hud-dist">0 м</div>
+      <div class="sub">рекорд <span id="hud-best">0 м</span></div>
+    </div>
+    <div class="hud-tc"><span id="hud-time">0:00.0</span></div>
+    <div class="hud-tr"><span id="hud-cam">От 3-го лица</span> <kbd>C</kbd></div>
+    <div class="hud-bl">
+      <div class="gear" id="hud-gear">1</div>
+      <div class="speed"><span id="hud-speed">0</span><small>км/ч</small></div>
+    </div>
+    <div class="hud-br" id="dmg-panel">
+      <svg viewBox="0 0 64 120" aria-label="Состояние кузова">
+        <rect x="8" y="4" width="48" height="112" rx="14" fill="none" stroke="rgba(255,255,255,0.35)" stroke-width="2" />
+        <path id="z-front" d="M14 10 Q32 4 50 10 L46 34 L18 34 Z" fill="#4c4" />
+        <path id="z-rear" d="M18 86 L46 86 L50 110 Q32 116 14 110 Z" fill="#4c4" />
+        <path id="z-left" d="M12 38 L17 38 L17 82 L12 82 Z" fill="#4c4" />
+        <path id="z-right" d="M47 38 L52 38 L52 82 L47 82 Z" fill="#4c4" />
+        <rect x="21" y="40" width="22" height="40" rx="4" fill="rgba(255,255,255,0.08)" />
+      </svg>
+      <div class="dmg-rows">
+        <div>Двигатель <b id="dmg-engine">100%</b></div>
+        <div>Кузов <b id="dmg-body">0%</b></div>
+      </div>
+    </div>
+    <div id="toast"></div>
+  </div>
+
+  <div id="touch" class="hidden">
+    <div class="t-left">
+      <button data-act="left">◀</button>
+      <button data-act="right">▶</button>
+    </div>
+    <div class="t-top">
+      <button data-act="cam">Камера</button>
+      <button data-act="pause">❚❚</button>
+    </div>
+    <div class="t-right">
+      <button data-act="hb" class="small">Ручник</button>
+      <button data-act="brake">Тормоз</button>
+      <button data-act="gas" class="gas">Газ</button>
+    </div>
+  </div>
+
+  <div id="menu" class="overlay menu hidden">
+    <div class="menu-panel">
+      <header>
+        <h1>ЗИМНИК</h1>
+        <p>Ночная трасса через заснеженный лес. Проедь как можно дальше и не разбей машину.</p>
+      </header>
+      <div class="label">Машина</div>
+      <div id="car-list" class="cars"></div>
+      <div class="label">Цвет</div>
+      <div id="swatches" class="swatches"></div>
+      <div class="label">Повреждения</div>
+      <div class="seg" id="opt-damage">
+        <button data-v="real">Реалистичные</button>
+        <button data-v="arcade">Аркада</button>
+        <button data-v="off">Выкл</button>
+      </div>
+      <div class="label">Графика</div>
+      <div class="seg" id="opt-gfx">
+        <button data-v="high">Высокая</button>
+        <button data-v="mid">Средняя</button>
+        <button data-v="low">Низкая</button>
+      </div>
+      <button id="btn-start" class="primary">Поехать <span>Enter</span></button>
+      <div class="controls">
+        <span><kbd>W</kbd><kbd>S</kbd> газ / тормоз</span>
+        <span><kbd>A</kbd><kbd>D</kbd> руль</span>
+        <span><kbd>Пробел</kbd> ручник</span>
+        <span><kbd>C</kbd> камера</span>
+        <span><kbd>R</kbd> на дорогу</span>
+        <span><kbd>Esc</kbd> пауза</span>
+        <span>мышь — осмотреться, колесо — зум</span>
+      </div>
+      <div class="best">Рекорд дистанции: <b id="menu-best">0 м</b></div>
+      <div class="credits">Модели машин: zapkolenko07, Ricy (ngon_3d), Nieve5677 — CC BY 4.0, через Sketchfab. Небо: Poly Haven. Звуки: OpenGameArt. <a href="CREDITS.md" target="_blank">Подробнее</a></div>
+    </div>
+  </div>
+
+  <div id="pause" class="overlay dim hidden">
+    <div class="box">
+      <h2>Пауза</h2>
+      <button id="btn-resume" class="primary">Продолжить</button>
+      <button id="btn-repair">Отремонтировать машину</button>
+      <button id="btn-road">Вернуться на дорогу</button>
+      <button id="btn-cam">Камера</button>
+      <button id="btn-mute">Звук</button>
+      <button id="btn-garage">В гараж</button>
+    </div>
+  </div>
+
+  <div id="wreck" class="overlay dim hidden">
+    <div class="box">
+      <h2>Машина разбита</h2>
+      <p>Проехано <b id="wreck-dist">0 м</b></p>
+      <button id="btn-retry" class="primary">Ещё раз <span>R</span></button>
+      <button id="btn-garage2">В гараж</button>
+    </div>
+  </div>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>
