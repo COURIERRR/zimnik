@@ -26,8 +26,8 @@ const FOG = new THREE.Color(0x0a0f18);
 scene.background = FOG;
 scene.fog = new THREE.FogExp2(FOG, 0.0115);
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.05, 900);
-scene.add(new THREE.HemisphereLight(0x8098c0, 0x2a3140, 0.32));
-const moon = new THREE.DirectionalLight(0xa9bde0, 0.7);
+scene.add(new THREE.HemisphereLight(0x8098c0, 0x2a3140, 0.1));
+const moon = new THREE.DirectionalLight(0xa9bde0, 0.25);
 const MOON_DIR = new THREE.Vector3(-0.45, 0.8, 0.35).normalize();
 moon.shadow.camera.left = moon.shadow.camera.bottom = -45;
 moon.shadow.camera.right = moon.shadow.camera.top = 45;
@@ -49,7 +49,8 @@ const audio = new GameAudio();
 // Two fixed spot lights for the player's headlights. Their count never changes,
 // so materials never recompile when cars are rebuilt or lamps break.
 const SPOT_I = 320;
-const spots = { L: new THREE.SpotLight(0xfff0d8, SPOT_I, 150, 0.5, 0.55, 1.25), R: new THREE.SpotLight(0xfff0d8, SPOT_I, 150, 0.5, 0.55, 1.25) };
+// warm halogen headlights
+const spots = { L: new THREE.SpotLight(0xffd2a0, SPOT_I, 150, 0.5, 0.55, 1.25), R: new THREE.SpotLight(0xffd2a0, SPOT_I, 150, 0.5, 0.55, 1.25) };
 for (const s of Object.values(spots)) {
   s.target = new THREE.Object3D();
   scene.add(s, s.target);
@@ -66,10 +67,10 @@ scene.add(dash);
 // ---------- state ----------
 const DAMAGE_SCALE = { real: 1, arcade: 0.45, off: 0 };
 const CAMS = [
+  { id: 'cockpit', name: 'Из салона' },
   { id: 'chase', name: 'От 3-го лица' },
   { id: 'far', name: 'Дальняя камера' },
   { id: 'hood', name: 'С капота' },
-  { id: 'cockpit', name: 'Из салона' },
 ];
 const store = {
   get: (k, d) => localStorage.getItem('zimnik.' + k) ?? d,
@@ -81,7 +82,7 @@ const state = {
   carId: CAR_DEFS[store.get('car', 'bmw')] ? store.get('car', 'bmw') : 'bmw',
   damage: store.get('damage', 'real'),
   gfx: QUALITY[store.get('gfx', 'high')] ? store.get('gfx', 'high') : 'high',
-  cam: +store.get('cam', 0) % CAMS.length,
+  cam: +store.get('cam2', 0) % CAMS.length,
   time: 0,
   dist: 0,
   best: +store.get('best', 0),
@@ -372,6 +373,7 @@ function syncVehicle(v, dt) {
   const haz = v.ai?.crashed || v.damage.wrecked;
   L.hazMat.emissiveIntensity = haz && blink % 1 < 0.5 ? 3 : 0;
   if (v.isPlayer && m.steerWheel) m.steerWheel.rotation.z = -v.steer * 7;
+  if (v.isPlayer && m.cockpit) m.cockpit.setSteer(v.steer * 7);
 }
 
 const cam = { yaw: 0, inited: false, orbitYaw: 0, orbitPitch: 0, zoom: 1, shake: 0, menuA: 0.6, fov: 65 };
@@ -379,12 +381,27 @@ const Y180 = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0),
 const qTmp = new THREE.Quaternion();
 const eTmp = new THREE.Euler();
 
+// let falling snow glow in the player's headlight beams and keep it out of the cabin
+function updateSnowLight() {
+  const u = world.snow.uniforms, m = game.player.model, L = m.lights.head;
+  spots.L.getWorldPosition(u.headL.value);
+  spots.R.getWorldPosition(u.headR.value);
+  spots.L.target.getWorldPosition(tmpV);
+  u.headDir.value.subVectors(tmpV, u.headL.value).normalize();
+  u.lightOn.value = (L.L.broken ? 0 : 0.5) + (L.R.broken ? 0 : 0.5);
+  m.shell.updateWorldMatrix(true, false);
+  u.carInv.value.copy(m.shell.matrixWorld).invert();
+  u.carBox.value.set(m.lay.hw - 0.04, (m.def.modelH || 1.45) - 0.03, m.lay.hl - 0.04);
+  u.scale.value = (innerHeight * renderer.getPixelRatio()) / (2 * Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+}
+
 function updateCamera(dt) {
   const v = game.player;
   const m = v.model;
   const mode = state.mode === 'menu' ? 'menu' : CAMS[state.cam].id;
   const inside = mode === 'cockpit' || mode === 'hood';
   if (m.interior) m.interior.visible = mode === 'cockpit';
+  for (const o of m.steerMeshes || []) o.visible = mode !== 'cockpit';
   for (const k of ['L', 'R']) if (!m.lights.head[k].broken) m.lights.head[k].glow.visible = !inside;
 
   if (!look.active && performance.now() - look.last > 1400) {
@@ -437,8 +454,20 @@ function updateCamera(dt) {
   }
   fill.position.copy(camera.position);
   fill.target.position.set(v.x, 0.7, v.z);
-  fill.intensity = inside ? 0 : mode === 'menu' ? 12 : 6;
-  if (mode === 'cockpit') {
+  fill.intensity = inside ? 0 : mode === 'menu' ? 12 : 40;
+  if (m.cockpit) {
+    const ck = m.cockpit;
+    ck.update();
+    ck.fill.intensity = mode === 'cockpit' ? 0.8 : 0;
+    ck.cluster.t -= dt;
+    if (mode === 'cockpit' && ck.cluster.t <= 0) {
+      ck.cluster.t = 1 / 30;
+      const D = v.damage;
+      ck.cluster.draw(Math.abs(v.vf) * 3.6, v.rpm, String(v.gear), 0.78 - Math.min(0.6, state.dist / 60000), 0.48 + (1 - D.engine / 100) * 0.5,
+        { brake: !!v.input.handbrake || v.speed < 0.3, engine: D.engine < 55, battery: D.engine <= 0 });
+    }
+  }
+  if (mode === 'cockpit' && !m.cockpit) {
     tmpV.copy(m.eye).add(tmpV2.set(0, -0.25, 0.45));
     m.shell.localToWorld(tmpV);
     dash.position.copy(tmpV);
@@ -460,7 +489,7 @@ function updateCamera(dt) {
 
 function nextCam() {
   state.cam = (state.cam + 1) % CAMS.length;
-  store.set('cam', state.cam);
+  store.set('cam2', state.cam);
   cam.inited = false;
   cam.orbitYaw = cam.orbitPitch = 0;
   $('hud-cam').textContent = CAMS[state.cam].name;
@@ -662,6 +691,7 @@ function updateHud(dt) {
   $('dmg-body').textContent = Math.round(D.bodyPct) + '%';
   $('dmg-panel').classList.toggle('off', state.damage === 'off');
   if (p.model.cluster && CAMS[state.cam].id === 'cockpit') drawCluster(p.model, Math.abs(p.vf) * 3.6, p.rpm, p.def.redline, p.gear);
+
 }
 
 function applyMenuOffset() {
@@ -680,6 +710,36 @@ addEventListener('resize', resize);
 
 const isTouch = matchMedia('(pointer: coarse)').matches;
 
+// ---------- rear-view mirror ----------
+const mirrorRT = new THREE.WebGLRenderTarget(384, 112, { type: THREE.HalfFloatType });
+mirrorRT.texture.wrapS = THREE.RepeatWrapping;
+mirrorRT.texture.repeat.x = -1;
+mirrorRT.texture.offset.x = 1;
+const mirrorCam = new THREE.PerspectiveCamera(20, 384 / 112, 0.08, 400);
+let mirrorFrame = 0;
+function renderMirror() {
+  const m = game.player.model, ck = m.cockpit;
+  if (!ck || state.mode !== 'drive' || CAMS[state.cam].id !== 'cockpit' || !gfx.q.shadows) {
+    if (ck) ck.mirrorGlass.material.map = null;
+    return;
+  }
+  if (ck.mirrorGlass.material.map !== mirrorRT.texture) {
+    ck.mirrorGlass.material.map = mirrorRT.texture;
+    ck.mirrorGlass.material.color.setScalar(0.85);
+    ck.mirrorGlass.material.needsUpdate = true;
+  }
+  if (mirrorFrame++ % 2) return;
+  ck.mirror.getWorldPosition(mirrorCam.position);
+  m.body.getWorldQuaternion(mirrorCam.quaternion);
+  mirrorCam.rotateX(-0.05);
+  const auto = renderer.shadowMap.autoUpdate;
+  renderer.shadowMap.autoUpdate = false;
+  renderer.setRenderTarget(mirrorRT);
+  renderer.render(scene, mirrorCam);
+  renderer.setRenderTarget(null);
+  renderer.shadowMap.autoUpdate = auto;
+}
+
 // ---------- main loop ----------
 let last = performance.now();
 function frame(now) {
@@ -687,6 +747,7 @@ function frame(now) {
   const dt = Math.min(0.05, (now - last) / 1000);
   last = now;
   tick(dt);
+  renderMirror();
   gfx.render(dt);
 }
 
@@ -720,6 +781,7 @@ function tick(dt) {
   moon.target.position.set(mx, 0, mz);
   moon.position.set(mx + MOON_DIR.x * 80, MOON_DIR.y * 80, mz + MOON_DIR.z * 80);
   updateCamera(dt);
+  updateSnowLight();
   world.updateAmbient(state.paused ? 0 : dt, camera.position);
   if (state.mode === 'drive' && !state.paused) {
     const off = Math.abs(p.proj.lat) > ROAD_W / 2 + 0.3;
@@ -734,7 +796,7 @@ async function boot() {
   bootEl.textContent = 'Загрузка неба и моделей…';
   gfx.setQuality(state.gfx);
   await Promise.all([
-    gfx.loadSky('assets/hdri/night_sky_2k.hdr', { background: 0.22, env: 0.32 }).catch((e) => console.warn('HDRI', e)),
+    gfx.loadSky('assets/hdri/night_sky_2k.hdr', { background: 0.1, env: 0.14 }).catch((e) => console.warn('HDRI', e)),
     loadCarModels(CAR_ORDER, CAR_DEFS).then((t) => { for (const tpl of Object.values(t)) prewarmDents(tpl.fit); }).catch((e) => console.warn('models', e)),
   ]);
   newWorld();
@@ -744,7 +806,7 @@ async function boot() {
   showOnly('menu');
   bootEl.remove();
   // handy for debugging from the console: zimnik.tick(1/60) advances one frame
-  window.zimnik = { game, state, scene, camera, renderer, gfx, tick, keys, cam };
+  window.zimnik = { game, state, scene, camera, renderer, gfx, tick, keys, cam, renderMirror };
   requestAnimationFrame(frame);
 }
 boot();

@@ -4,6 +4,7 @@ import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { layout, crackTextures } from './cars.js';
 import { radialTex, markShared } from './util.js';
+import { buildCockpit, carveWheel } from './cockpit.js';
 
 /*
  * Real car models (glTF, CC-BY, see CREDITS.md). Each model is fitted to the
@@ -29,6 +30,8 @@ export const MODEL_SRC = {
       [/undercarriage/, 'under'],
     ],
     hood: /^kapot/,
+    cluster: /speedtah/,
+    cockpit: { center: [0.393, 0.917, 0.446], R: 0.172, tilt: 0.5, carve: true },
     eye: [0.36, 1.12, 0.05], hoodCam: [0, 1.05, 1.05],
   },
   chrysler: {
@@ -48,6 +51,7 @@ export const MODEL_SRC = {
       [/dashboard|int_body|steeringwheel|neddle/, 'interior'],
     ],
     hood: /300c_hood/, fbumper: /300c_front_bumper/, rbumper: /300c_rear_bumper/,
+    steer: /steeringwheel/i, cluster: /neddle_003/,
     eye: [0.37, 1.18, -0.2], hoodCam: [0, 1.1, 1.0],
   },
   rav4: {
@@ -65,6 +69,8 @@ export const MODEL_SRC = {
       [/dash|stwheel|default/, 'interior'],
     ],
     nodeRules: [[/^int0|^dash|^stwheel|^door01/, 'interior']],
+    steer: /^stwheel01/,
+    cockpit: { cluster: [0.35, 1.115, 0.645] },
     eye: [0.37, 1.3, 0.05], hoodCam: [0, 1.2, 0.95],
   },
 };
@@ -230,6 +236,17 @@ function prepare(scene, src, def) {
     }
   }
   for (const m of info) if (m.role === 'body' && m.cls === 'interior') m.role = 'interior';
+  const unionOf = (list) => list.reduce((b, m) => b.union(m.b), new THREE.Box3());
+
+  // the model's own steering wheel and gauges place the cockpit
+  const byName = (re) => re ? info.filter((m) => (m.role === 'interior' || m.role === 'body') && (re.test(m.o.name) || re.test(m.o.material?.name || ''))) : [];
+  const steerList = byName(src.steer);
+  for (const m of steerList) m.role = 'steer';
+  const clusterList = byName(src.cluster);
+  const cockpit = {
+    steerBox: steerList.length ? unionOf(steerList) : null,
+    clusterBox: clusterList.length ? unionOf(clusterList) : null,
+  };
 
   // detachable parts: named ones first, then bumpers and mirrors by position
   const free = (m) => m.role === 'body' && !['glass', 'glassDark', 'interior', 'lens', 'tail'].includes(m.cls);
@@ -240,7 +257,6 @@ function prepare(scene, src, def) {
     for (const m of list) m.role = name;
     pivots[name] = pivot;
   };
-  const unionOf = (list) => list.reduce((b, m) => b.union(m.b), new THREE.Box3());
   const hood = named(src.hood);
   if (hood.length) {
     const b = unionOf(hood);
@@ -287,7 +303,7 @@ function prepare(scene, src, def) {
     mesh.userData = { role: g.role, cls: g.cls };
     fit.add(mesh);
   }
-  return { fit, src, wheels, lampBox, pivots, credit: src.credit };
+  return { fit, src, wheels, lampBox, pivots, cockpit, credit: src.credit };
 }
 
 /* Build a vehicle model with the same shape as cars.js buildCar() returns. */
@@ -338,7 +354,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
     o.castShadow = !!interior && !isGlass && role !== 'interior';
     o.receiveShadow = cls === 'paint';
     if (role === 'interior') o.visible = !!interior;
-    if (!role.startsWith('wheel:') && role !== 'interior') deformables.push(o);
+    if (!role.startsWith('wheel:') && role !== 'interior' && role !== 'steer') deformables.push(o);
     (byRole[role] ||= []).push(o);
   }
 
@@ -417,6 +433,23 @@ export function buildModelCar(def, tpl, { color, interior }) {
 
   for (const a of attachments) a.userData.home = a.position.clone();
 
+  // driver's view for the player's car
+  const cockpit = interior ? buildCockpit(def, lay, tpl.cockpit, tpl.src.cockpit) : null;
+  if (cockpit) {
+    car.add(cockpit.root);
+    // single-sided body panels vanish from inside: line them with a dark backface skin
+    const liner = new THREE.MeshStandardMaterial({ color: 0x17181a, roughness: 0.95, side: THREE.BackSide });
+    for (const o of [...car.children, ...Object.values(parts).flatMap((p) => p.obj.children)]) {
+      if (o.isMesh && o.userData.cls === 'paint') {
+        const skin = new THREE.Mesh(o.geometry, liner);
+        skin.userData.liner = true;
+        o.add(skin);
+      }
+    }
+    cockpit.holder.updateMatrix();
+    if (tpl.src.cockpit?.carve) carveWheel(byRole.interior || [], cockpit);
+  }
+
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
   return {
     def, lay, color, root, body, shell, wheels, deformables, attachments, parts,
@@ -425,8 +458,9 @@ export function buildModelCar(def, tpl, { color, interior }) {
     boxOff: -lay.cgZ,
     smokePoint: new THREE.Vector3(0, def.belt + 0.05, lay.hl - 0.7),
     hoodCam: v3(tpl.src.hoodCam),
-    eye: v3(tpl.src.eye),
-    interior: null, steerWheel: null, cluster: null,
+    eye: cockpit ? cockpit.eye : v3(tpl.src.eye),
+    interior: cockpit ? cockpit.root : null, steerWheel: null, cluster: null,
+    cockpit, steerMeshes: byRole.steer || [],
     gltf: true,
   };
 }

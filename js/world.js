@@ -130,75 +130,219 @@ function addSparkle(mat, density = 0.9965, scale = 55) {
   mat.customProgramCacheKey = () => 'sparkle' + density + scale;
 }
 
+/*
+ * A spruce branch drawn on a canvas: a feathery frond of needles on side
+ * twigs with clumps of snow on top. u runs from the trunk (0) to the tip (1).
+ */
+function makeBranchTexture() {
+  const rnd = mulberry32(7);
+  return canvasTex(512, 256, (g, w, h) => {
+    g.clearRect(0, 0, w, h);
+    const cy = h / 2;
+    const half = (u) => Math.sin(Math.PI * Math.pow(Math.min(1, u * 1.05), 0.65)) * (1 - 0.35 * u) * h * 0.46;
+    const needles = (x0, y0, x1, y1, len, dens) => {
+      const n = Math.hypot(x1 - x0, y1 - y0) * dens;
+      for (let i = 0; i < n; i++) {
+        const f = rnd();
+        const x = x0 + (x1 - x0) * f, y = y0 + (y1 - y0) * f;
+        const a = Math.atan2(y1 - y0, x1 - x0) + (rnd() < 0.5 ? 1 : -1) * (0.7 + rnd() * 0.6);
+        const l = len * (0.6 + rnd() * 0.6);
+        const shade = 10 + Math.floor(rnd() * 18);
+        g.strokeStyle = `rgb(${shade * 0.55 | 0},${shade + 10},${shade * 0.75 | 0})`;
+        g.lineWidth = 1.6;
+        g.beginPath();
+        g.moveTo(x, y);
+        g.lineTo(x + Math.cos(a) * l, y + Math.sin(a) * l);
+        g.stroke();
+      }
+    };
+    // side twigs, swept towards the tip
+    for (let i = 0; i < 26; i++) {
+      const u = 0.05 + i * 0.036;
+      const x = u * w;
+      const reach = half(u);
+      for (const s of [-1, 1]) {
+        const ex = x + reach * 0.55, ey = cy + s * reach * (0.85 + rnd() * 0.15);
+        g.strokeStyle = '#2a1d14';
+        g.lineWidth = 2;
+        g.beginPath();
+        g.moveTo(x, cy);
+        g.lineTo(ex, ey);
+        g.stroke();
+        needles(x, cy, ex, ey, 13 * (1 - u * 0.4), 1.5);
+      }
+    }
+    // main twig
+    g.strokeStyle = '#33241a';
+    g.lineWidth = 5;
+    g.beginPath();
+    g.moveTo(0, cy);
+    g.lineTo(w * 0.97, cy);
+    g.stroke();
+    needles(0, cy, w * 0.97, cy, 12, 0.6);
+    // snow clumps resting on the frond
+    for (let i = 0; i < 70; i++) {
+      const u = 0.12 + Math.pow(rnd(), 0.8) * 0.75;
+      const reach = half(u) * 0.75;
+      const x = u * w + (rnd() - 0.5) * 20, y = cy + (rnd() - 0.5) * 2 * reach;
+      const r = 4 + rnd() * 10 * (1 - u * 0.5);
+      const grd = g.createRadialGradient(x, y - r * 0.3, 0, x, y, r);
+      grd.addColorStop(0, 'rgba(244,247,252,1)');
+      grd.addColorStop(0.7, 'rgba(214,224,236,0.95)');
+      grd.addColorStop(1, 'rgba(200,212,228,0)');
+      g.fillStyle = grd;
+      g.beginPath();
+      g.ellipse(x, y, r * 1.4, r, 0, 0, Math.PI * 2);
+      g.fill();
+    }
+  });
+}
+
 function makeTreeGeometry() {
-  const trunk = new THREE.CylinderGeometry(0.1, 0.24, 3.0, 8);
-  trunk.translate(0, 1.5, 0);
-  // eight drooping tiers with uneven branch clumps
-  const tiers = 8;
+  const rnd = mulberry32(11);
+  const trunk = new THREE.CylinderGeometry(0.09, 0.24, 4.5, 8);
+  trunk.translate(0, 2.25, 0);
+
+  // dark inner volume so the crown never looks hollow
+  const core = new THREE.ConeGeometry(0.95, 7.0, 10, 1, true);
+  core.translate(0, 1.1 + 3.6, 0);
+  {
+    const col = new Float32Array(core.attributes.position.count * 3);
+    for (let i = 0; i < col.length; i += 3) { col[i] = 0.01; col[i + 1] = 0.022; col[i + 2] = 0.016; }
+    core.setAttribute('color', new THREE.BufferAttribute(col, 3));
+  }
+
+  // branch cards: a flat frond plus a narrower upright one, drooping towards the tip
   const parts = [];
+  const tiers = 12;
+  const card = (L, W, vertical) => {
+    const g = new THREE.PlaneGeometry(L, W, 3, 1);
+    g.translate(L / 2, 0, 0);
+    if (vertical) g.scale(1, 0.62, 1);
+    else g.rotateX(-Math.PI / 2);
+    return g;
+  };
   for (let t = 0; t < tiers; t++) {
     const k = t / (tiers - 1);
-    const r = 2.5 * (1 - k * 0.82) + 0.12;
-    const h = 2.0 - k * 0.7;
-    const y = 1.3 + k * 6.0;
-    const c = new THREE.ConeGeometry(r, h, 16, 3, true);
-    const p = c.attributes.position;
-    for (let i = 0; i < p.count; i++) {
-      let x = p.getX(i), yy = p.getY(i), z = p.getZ(i);
-      const rr = Math.hypot(x, z);
-      if (rr < 1e-4) continue;
-      const a = Math.atan2(z, x);
-      const lowFrac = (h / 2 - yy) / h; // 0 at tip, 1 at rim
-      const clump = 1 + (Math.sin(a * 7 + t * 1.7) * 0.16 + (hash3(t, Math.round(a * 10), 3) - 0.5) * 0.22) * lowFrac;
-      x *= clump;
-      z *= clump;
-      yy -= lowFrac * lowFrac * 0.35 * (1 + Math.sin(a * 5 + t) * 0.4); // droop
-      p.setXYZ(i, x, yy, z);
+    const y = 1.0 + Math.pow(k, 0.92) * 6.9;
+    const L = 2.75 * Math.pow(1 - k, 0.95) + 0.35;
+    const nb = k < 0.6 ? 8 : 6;
+    for (let j = 0; j < nb; j++) {
+      const ang = (j / nb) * Math.PI * 2 + t * 0.93 + (rnd() - 0.5) * 0.4;
+      const len = L * (0.85 + rnd() * 0.3);
+      const droop = len * (0.28 + rnd() * 0.12);
+      for (const vertical of [false, true]) {
+        const g = card(len, len * 0.78, vertical);
+        const p = g.attributes.position;
+        for (let i = 0; i < p.count; i++) {
+          const f = p.getX(i) / len;
+          p.setY(i, p.getY(i) + 0.12 * len * f - droop * f * f);
+        }
+        g.rotateY(ang);
+        g.translate(0, y + (rnd() - 0.5) * 0.25, 0);
+        const tint = 0.85 + rnd() * 0.3;
+        const col = new Float32Array(p.count * 3);
+        const uv = g.attributes.uv;
+        for (let i = 0; i < p.count; i++) {
+          const ao = (0.3 + 0.7 * THREE.MathUtils.smoothstep(uv.getX(i), 0, 0.7)) * (0.75 + 0.25 * k) * tint;
+          col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ao;
+        }
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+        parts.push(g);
+      }
     }
-    c.translate(0, y + h / 2, 0);
-    parts.push(c);
   }
-  const crown = mergeGeometries(parts);
-  crown.computeVertexNormals();
-  const p = crown.attributes.position;
-  const nrm = crown.attributes.normal;
-  const col = new Float32Array(p.count * 3);
-  const dark = new THREE.Color('#10261a');
-  const mid = new THREE.Color('#1e3a28');
-  const snow = new THREE.Color('#e8eef6');
-  const c = new THREE.Color();
+  // the leader at the top
+  for (const a of [0, Math.PI / 2]) {
+    const g = new THREE.PlaneGeometry(1.4, 0.55, 1, 1);
+    g.rotateZ(Math.PI / 2); // u runs up the leader
+    g.rotateY(a);
+    g.translate(0, 7.2 + 0.7, 0);
+    const col = new Float32Array(g.attributes.position.count * 3).fill(0.9);
+    g.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    parts.push(g);
+  }
+  const branches = mergeGeometries(parts);
+  // normals lean outward and up so both the moon and the headlights catch the snow
+  const p = branches.attributes.position;
+  const n = branches.attributes.normal;
+  const v = new THREE.Vector3();
   for (let i = 0; i < p.count; i++) {
-    const up = nrm.getY(i);
-    const n = hash3(p.getX(i) * 2.1, p.getY(i) * 2.1, p.getZ(i) * 2.1);
-    const s = THREE.MathUtils.smoothstep(up + n * 0.35, 0.55, 0.85);
-    c.copy(dark).lerp(mid, n).lerp(snow, s * 0.92);
-    col[i * 3] = c.r;
-    col[i * 3 + 1] = c.g;
-    col[i * 3 + 2] = c.b;
+    v.set(p.getX(i), 0, p.getZ(i));
+    if (v.lengthSq() < 1e-6) v.set(1, 0, 0);
+    v.normalize().multiplyScalar(0.6);
+    v.y = 0.8;
+    v.normalize();
+    n.setXYZ(i, v.x, v.y, v.z);
   }
-  crown.setAttribute('color', new THREE.BufferAttribute(col, 3));
-  return { trunk: markShared(trunk), crown: markShared(crown) };
+  return { trunk: markShared(trunk), crown: markShared(core), branches: markShared(branches) };
 }
 
 class Snowfall {
   constructor(scene) {
-    this.N = 4500;
-    this.box = [70, 32, 70];
+    this.N = 11000;
+    this.box = [40, 20, 40];
     const pos = new Float32Array(this.N * 3);
+    const size = new Float32Array(this.N);
     for (let i = 0; i < this.N; i++) {
       pos[i * 3] = (Math.random() - 0.5) * this.box[0];
-      pos[i * 3 + 1] = Math.random() * this.box[1] - 8;
+      pos[i * 3 + 1] = Math.random() * this.box[1] - 6;
       pos[i * 3 + 2] = (Math.random() - 0.5) * this.box[2];
+      size[i] = 0.5 + Math.pow(Math.random(), 2) * 1.6;
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    const mat = new THREE.PointsMaterial({
-      size: 0.09,
-      map: radialTex(32),
+    geo.setAttribute('size', new THREE.BufferAttribute(size, 1));
+    // flakes glow warm inside the headlight beams and stay out of the cabin
+    this.uniforms = {
+      map: { value: radialTex(64, [[0, 'rgba(255,255,255,1)'], [0.35, 'rgba(255,255,255,0.8)'], [1, 'rgba(255,255,255,0)']]) },
+      scale: { value: 800 },
+      headL: { value: new THREE.Vector3() },
+      headR: { value: new THREE.Vector3() },
+      headDir: { value: new THREE.Vector3(0, 0, 1) },
+      lightOn: { value: 1 },
+      carInv: { value: new THREE.Matrix4() },
+      carBox: { value: new THREE.Vector3(1, 1.5, 2.5) },
+    };
+    const mat = new THREE.ShaderMaterial({
+      uniforms: this.uniforms,
       transparent: true,
       depthWrite: false,
-      opacity: 0.9,
-      color: 0xffffff,
+      blending: THREE.AdditiveBlending,
+      vertexShader: /* glsl */ `
+        attribute float size;
+        uniform float scale, lightOn;
+        uniform vec3 headL, headR, headDir, carBox;
+        uniform mat4 carInv;
+        varying vec3 vCol;
+        varying float vAlpha;
+        float beam(vec3 p, vec3 h) {
+          vec3 d = p - h;
+          float dist = length(d);
+          float c = dot(d / max(dist, 1e-3), headDir);
+          return smoothstep(0.84, 0.975, c) / (1.0 + 0.012 * dist * dist);
+        }
+        void main() {
+          vec4 wp = modelMatrix * vec4(position, 1.0);
+          vec3 lp = (carInv * wp).xyz;
+          bool inCar = abs(lp.x) < carBox.x && lp.y > -0.2 && lp.y < carBox.y && abs(lp.z) < carBox.z;
+          vec4 mv = viewMatrix * wp;
+          float depth = -mv.z;
+          gl_Position = projectionMatrix * mv;
+          gl_PointSize = inCar ? 0.0 : min(64.0, size * 0.05 * scale / max(depth, 0.05));
+          float lit = (beam(wp.xyz, headL) + beam(wp.xyz, headR)) * lightOn;
+          vCol = vec3(0.07, 0.085, 0.11) + vec3(1.0, 0.82, 0.6) * lit * 4.0;
+          vAlpha = smoothstep(0.25, 1.4, depth) * (1.0 - smoothstep(18.0, 22.0, depth));
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform sampler2D map;
+        varying vec3 vCol;
+        varying float vAlpha;
+        void main() {
+          float a = texture2D(map, gl_PointCoord).a * vAlpha;
+          if (a < 0.01) discard;
+          gl_FragColor = vec4(vCol * a, a);
+        }`,
     });
     this.points = new THREE.Points(geo, mat);
     this.points.frustumCulled = false;
@@ -282,6 +426,11 @@ export class World {
     const tg = makeTreeGeometry();
     this.gTrunk = tg.trunk;
     this.gCrown = tg.crown;
+    this.gBranch = tg.branches;
+    this.mBranch = markShared(new THREE.MeshStandardMaterial({
+      map: makeBranchTexture(), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92,
+    }));
+    this.mBranch.alphaToCoverage = true;
     this.mTrunk = markShared(new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 1 }));
     this.mCrown = markShared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
     this.gPost = markShared(new THREE.BoxGeometry(0.1, 1.25, 0.1).translate(0, 0.625, 0));
@@ -468,6 +617,7 @@ export class World {
     if (trees.length) {
       const trunks = new THREE.InstancedMesh(this.gTrunk, this.mTrunk, trees.length);
       const crowns = new THREE.InstancedMesh(this.gCrown, this.mCrown, trees.length);
+      const branches = new THREE.InstancedMesh(this.gBranch, this.mBranch, trees.length);
       const m = new THREE.Matrix4(), q = new THREE.Quaternion(), sc = new THREE.Vector3(), ps = new THREE.Vector3();
       const up = new THREE.Vector3(0, 1, 0), col = new THREE.Color();
       trees.forEach((t, j) => {
@@ -477,8 +627,9 @@ export class World {
         m.compose(ps, q, sc);
         trunks.setMatrixAt(j, m);
         crowns.setMatrixAt(j, m);
+        branches.setMatrixAt(j, m);
         col.setRGB(t.tint, t.tint, t.tint);
-        crowns.setColorAt(j, col);
+        branches.setColorAt(j, col);
         const tree = { x: t.x, z: t.z, r: 0.2 * t.s + 0.08, chunk: k };
         const key = Math.floor(t.x / CELL) + ',' + Math.floor(t.z / CELL);
         let cell = this.cells.get(key);
@@ -488,10 +639,11 @@ export class World {
       });
       trunks.computeBoundingSphere();
       crowns.computeBoundingSphere();
-      trunks.castShadow = crowns.castShadow = true;
-      crowns.receiveShadow = true;
-      group.add(trunks, crowns);
-      chunk.instanced = [trunks, crowns];
+      branches.computeBoundingSphere();
+      trunks.castShadow = branches.castShadow = true;
+      branches.receiveShadow = true;
+      group.add(trunks, crowns, branches);
+      chunk.instanced = [trunks, crowns, branches];
     }
 
     // snow marker posts with reflectors every 50 m
