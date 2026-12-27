@@ -87,7 +87,7 @@ const MATS = {
   black: () => new THREE.MeshStandardMaterial({ color: 0x0e0f11, metalness: 0.1, roughness: 0.62 }),
   under: () => new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.2, roughness: 0.8 }),
   interior: () => new THREE.MeshStandardMaterial({ color: 0x1c1d20, metalness: 0, roughness: 0.85 }),
-  lens: () => new THREE.MeshStandardMaterial({ color: 0xf4f2ea, emissive: 0xffe2b8, emissiveIntensity: 2.4, roughness: 0.1 }),
+  lens: () => new THREE.MeshStandardMaterial({ color: 0xd8d4cc, emissive: 0xffdcae, emissiveIntensity: 1.15, roughness: 0.08, metalness: 0.3 }),
   tail: () => new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1608, emissiveIntensity: 0.9, roughness: 0.25 }),
   amber: () => new THREE.MeshStandardMaterial({ color: 0x7a4206, emissive: 0xff8a00, emissiveIntensity: 0, roughness: 0.25 }),
 };
@@ -331,6 +331,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
   const parts = {};
   const glassMeshes = [];
   const head = {}, tail = {};
+  const revs = [];
   const headMeshes = { L: [], R: [] }, tailMeshes = { L: [], R: [] };
   const byRole = {};
 
@@ -353,7 +354,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
     const isGlass = cls === 'glass' || cls === 'glassDark';
     o.castShadow = !!interior && !isGlass && role !== 'interior';
     o.receiveShadow = cls === 'paint';
-    if (role === 'interior') o.visible = !!interior;
+    // every car keeps its cabin, so traffic seen through the glass is not hollow
     if (!role.startsWith('wheel:') && role !== 'interior' && role !== 'steer') deformables.push(o);
     (byRole[role] ||= []).push(o);
   }
@@ -386,8 +387,8 @@ export function buildModelCar(def, tpl, { color, interior }) {
   for (const k of ['L', 'R']) {
     const sx = k === 'L' ? 1 : -1;
     const grp = lampGroup(tpl.lampBox.head[k], new THREE.Vector3(sx * (lay.hw - 0.3), def.clear + 0.45, lay.hl), true);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xffe6c0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 }));
-    glow.scale.set(1.1, 1.1, 1);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xffe2b8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0 }));
+    glow.scale.set(0.5, 0.5, 1);
     glow.position.z = 0.05;
     grp.add(glow);
     head[k] = { group: grp, meshes: headMeshes[k], mat: headMat[k], glow, broken: false, spot: null };
@@ -396,15 +397,21 @@ export function buildModelCar(def, tpl, { color, interior }) {
     const tglow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 }));
     tglow.scale.set(0.32, 0.32, 1);
     tglow.position.z = -0.04;
-    const rev = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), revMat);
-    rev.position.set(-sx * 0.12, -0.03, 0.01);
+    // reverse and hazard bulbs are only drawn while lit, so no grey blobs on the lamps
+    const rev = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }));
+    rev.scale.set(0.22, 0.22, 1);
+    rev.position.set(-sx * 0.12, 0, -0.03);
+    rev.visible = false;
+    revs.push(rev);
     tg.add(tglow, rev);
     tail[k] = { group: tg, meshes: tailMeshes[k], glow: tglow, broken: false };
   }
   const hazards = [];
   for (const g of [head.L.group, head.R.group, tail.L.group, tail.R.group]) {
-    const h = new THREE.Mesh(new THREE.SphereGeometry(0.035, 8, 6), hazMat);
-    h.position.set(Math.sign(g.position.x) * 0.15, -0.05, 0);
+    const h = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff9a20, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 }));
+    h.scale.set(0.3, 0.3, 1);
+    h.visible = false;
+    h.position.set(Math.sign(g.position.x) * 0.15, -0.02, 0);
     g.add(h);
     hazards.push(h);
     attachments.push(g);
@@ -454,7 +461,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
   return {
     def, lay, color, root, body, shell, wheels, deformables, attachments, parts,
-    lights: { head, tail, tailMat, revMat, hazMat, hazards },
+    lights: { head, tail, tailMat, revMat, hazMat, hazards, revs },
     glass: { gltf: true, meshes: glassMeshes, wsLevel: 0, side: [false, false], rear: false, decals: {} },
     boxOff: -lay.cgZ,
     smokePoint: new THREE.Vector3(0, def.belt + 0.05, lay.hl - 0.7),
@@ -507,7 +514,7 @@ export function glassDecal(model, which, level) {
   return mesh;
 }
 
-// a headlamp seen through a cold lens: a small hot core with thin star rays
+// a headlamp seen head-on: a small hot core in a faint halo
 let flareTexCache = null;
 function getFlareTex() {
   if (flareTexCache) return flareTexCache;
@@ -521,28 +528,6 @@ function getFlareTex() {
     core.addColorStop(1, 'rgba(255,200,140,0)');
     g.fillStyle = core;
     g.fillRect(0, 0, w, h);
-    const ray = (ang, len, wid, a) => {
-      g.save();
-      g.translate(cx, cy);
-      g.rotate(ang);
-      const gr = g.createLinearGradient(-len, 0, len, 0);
-      gr.addColorStop(0, 'rgba(255,230,200,0)');
-      gr.addColorStop(0.5, `rgba(255,240,220,${a})`);
-      gr.addColorStop(1, 'rgba(255,230,200,0)');
-      g.fillStyle = gr;
-      g.beginPath();
-      g.moveTo(-len, 0);
-      g.lineTo(0, -wid);
-      g.lineTo(len, 0);
-      g.lineTo(0, wid);
-      g.closePath();
-      g.fill();
-      g.restore();
-    };
-    ray(0, w * 0.5, 1.6, 0.75);
-    ray(Math.PI / 2, w * 0.3, 1.2, 0.45);
-    ray(Math.PI / 4, w * 0.22, 1, 0.3);
-    ray(-Math.PI / 4, w * 0.22, 1, 0.3);
   }));
   return flareTexCache;
 }

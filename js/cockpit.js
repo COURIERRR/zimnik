@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { markShared } from './util.js';
+import { buildRiggedHands } from './hands.js';
 
 /*
  * Driver's view: a detailed steering wheel that turns with the front wheels,
@@ -354,7 +355,8 @@ export function buildCockpit(def, lay, info, opts = {}) {
   const handPivot = new THREE.Group();
   holder.add(handPivot);
   const hands = [];
-  for (const side of [1, -1]) {
+  const rigged = buildRiggedHands({ pivot: handPivot, holder, parent: root, R, tube });
+  for (const side of rigged ? [] : [1, -1]) {
     const mirror = new THREE.Group();
     mirror.scale.x = side;
     handPivot.add(mirror);
@@ -390,7 +392,7 @@ export function buildCockpit(def, lay, info, opts = {}) {
 
   // camera position relative to the wheel (car space)
   // cold snow light coming through the windscreen, so the gloves and the wheel read in the dark
-  const fill = new THREE.PointLight(0xffc89a, 0, 2.2, 1.4);
+  const fill = new THREE.PointLight(0xc4ccd8, 0, 1.8, 1.4);
   fill.position.copy(center).add(new THREE.Vector3(0, 0.38, 0.3));
   root.add(fill);
 
@@ -417,7 +419,7 @@ export function buildCockpit(def, lay, info, opts = {}) {
   const _w = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
   let angle = 0;
   return {
-    root, eye, holder, center, R, tilt, cluster, fill, mirror: mirrorGroup, mirrorGlass: glass,
+    root, eye, holder, center, R, tilt, cluster, fill, rigged, mirror: mirrorGroup, mirrorGlass: glass,
     setSteer(a) {
       angle = a;
       spinner.rotation.z = a;
@@ -426,6 +428,7 @@ export function buildCockpit(def, lay, info, opts = {}) {
     update() {
       if (!root.visible) return;
       holder.updateWorldMatrix(true, true);
+      if (rigged) rigged.update();
       for (const h of hands) {
         h.wrist.getWorldPosition(_w);
         holder.worldToLocal(_w);

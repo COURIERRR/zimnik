@@ -5,6 +5,7 @@ import { loadCarModels, buildModelCar, templates } from './models.js';
 import { CAR_DEFS, CAR_ORDER, buildCar, makeEnvMap, drawCluster } from './cars.js';
 import { Vehicle, collideCircle, collideVehicles } from './physics.js';
 import { Damage, prewarmDents } from './damage.js';
+import { loadHands } from './hands.js';
 import { Effects, Debris } from './fx.js';
 import { GameAudio } from './audio.js';
 import { Traffic } from './traffic.js';
@@ -371,8 +372,19 @@ function syncVehicle(v, dt) {
   L.tailMat.emissiveIntensity = v.braking ? 3.2 : 0.9;
   for (const k of ['L', 'R']) if (!L.tail[k].broken) L.tail[k].glow.material.opacity = v.braking ? 0.8 : 0.35;
   L.revMat.emissiveIntensity = v.reversing && v.vf < 0.5 ? 2 : 0;
+  if (L.revs) for (const r of L.revs) r.visible = L.revMat.emissiveIntensity > 0;
   const haz = v.ai?.crashed || v.damage.wrecked;
   L.hazMat.emissiveIntensity = haz && blink % 1 < 0.5 ? 3 : 0;
+  if (L.revs) for (const h of L.hazards) h.visible = L.hazMat.emissiveIntensity > 0;
+  // headlamp glow only when the lamp actually faces the camera
+  if (L.revs) {
+    const fwdX = Math.sin(v.yaw), fwdZ = Math.cos(v.yaw);
+    const dx = camera.position.x - v.x, dz = camera.position.z - v.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const facing = THREE.MathUtils.smoothstep((dx * fwdX + dz * fwdZ) / d, 0.55, 0.95);
+    const far = THREE.MathUtils.smoothstep(d, 6, 30);
+    for (const k of ['L', 'R']) L.head[k].glow.material.opacity = L.head[k].broken ? 0 : facing * (0.25 + 0.6 * far);
+  }
   if (v.isPlayer && m.steerWheel) m.steerWheel.rotation.z = -v.steer * 7;
   if (v.isPlayer && m.cockpit) m.cockpit.setSteer(v.steer * 7);
 }
@@ -460,7 +472,7 @@ function updateCamera(dt) {
   if (m.cockpit) {
     const ck = m.cockpit;
     ck.update();
-    ck.fill.intensity = mode === 'cockpit' ? 1.9 : 0;
+    ck.fill.intensity = mode === 'cockpit' ? 0.55 : 0;
     ck.cluster.t -= dt;
     if (mode === 'cockpit' && ck.cluster.t <= 0) {
       ck.cluster.t = 1 / 30;
@@ -799,6 +811,7 @@ async function boot() {
   gfx.setQuality(state.gfx);
   await Promise.all([
     gfx.loadSky('assets/hdri/night_sky_2k.hdr', { background: 0, env: 0.12 }).catch((e) => console.warn('HDRI', e)),
+    loadHands().catch((e) => console.warn('hands', e)),
     loadCarModels(CAR_ORDER, CAR_DEFS).then((t) => { for (const tpl of Object.values(t)) prewarmDents(tpl.fit); }).catch((e) => console.warn('models', e)),
   ]);
   newWorld();
