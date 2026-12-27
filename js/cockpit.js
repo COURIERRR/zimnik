@@ -355,7 +355,7 @@ export function buildCockpit(def, lay, info, opts = {}) {
   const handPivot = new THREE.Group();
   holder.add(handPivot);
   const hands = [];
-  const rigged = buildRiggedHands({ pivot: handPivot, holder, parent: root, R, tube });
+  const rigged = buildRiggedHands({ holder, parent: root, R, tube });
   for (const side of rigged ? [] : [1, -1]) {
     const mirror = new THREE.Group();
     mirror.scale.x = side;
@@ -397,6 +397,7 @@ export function buildCockpit(def, lay, info, opts = {}) {
   root.add(fill);
 
   const eye = center.clone().add(new THREE.Vector3(...(opts.eyeOffset || [0, 0.235, -0.5])));
+  if (rigged) rigged.eye = eye;
 
   // rear-view mirror on the windscreen header
   const mirrorPos = new THREE.Vector3(0, eye.y + 0.13, eye.z + 0.56);
@@ -419,16 +420,17 @@ export function buildCockpit(def, lay, info, opts = {}) {
   const _w = new THREE.Vector3(), _d = new THREE.Vector3(), _up = new THREE.Vector3(0, 1, 0);
   let angle = 0;
   return {
-    root, eye, holder, center, R, tilt, cluster, fill, rigged, mirror: mirrorGroup, mirrorGlass: glass,
+    root, eye, holder, center, R, tilt, cluster, fill, rigged, spinner, mirror: mirrorGroup, mirrorGlass: glass,
     setSteer(a) {
       angle = a;
       spinner.rotation.z = a;
       handPivot.rotation.z = THREE.MathUtils.clamp(a, -1.25, 1.25);
     },
-    update() {
+    update(dt) {
+      // hands keep their grip state even while the cabin is hidden
+      if (rigged) { holder.updateWorldMatrix(true, true); rigged.update(angle, dt); }
       if (!root.visible) return;
       holder.updateWorldMatrix(true, true);
-      if (rigged) rigged.update();
       for (const h of hands) {
         h.wrist.getWorldPosition(_w);
         holder.worldToLocal(_w);

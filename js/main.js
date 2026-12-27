@@ -5,7 +5,7 @@ import { loadCarModels, buildModelCar, templates } from './models.js';
 import { CAR_DEFS, CAR_ORDER, buildCar, makeEnvMap, drawCluster } from './cars.js';
 import { Vehicle, collideCircle, collideVehicles } from './physics.js';
 import { Damage, prewarmDents } from './damage.js';
-import { loadHands } from './hands.js';
+import { loadHands, setHandsSound } from './hands.js';
 import { Effects, Debris } from './fx.js';
 import { GameAudio } from './audio.js';
 import { Traffic } from './traffic.js';
@@ -191,8 +191,19 @@ addEventListener('keydown', (e) => {
   if (e.code === 'KeyR') state.wreckShown ? restartRun() : resetToRoad();
   if (e.code === 'KeyH') toggleHud();
   if (e.code === 'KeyM') setMute(!audio.muted);
+  if (e.code === 'KeyF') toggleSmoke();
 });
 addEventListener('keyup', (e) => keys.delete(e.code));
+
+/* F: light a cigarette (from the driver's seat) or toss it. */
+function toggleSmoke() {
+  const ck = game.player?.model?.cockpit;
+  if (!ck?.rigged) return;
+  const was = ck.rigged.smoke.on;
+  ck.rigged.toggleSmoke();
+  if (!was) toast(state.cam === 0 ? 'Закуриваем… F — выбросить' : 'Закуриваем — видно из салона (C)');
+}
+setHandsSound((name) => audio.cig(name));
 addEventListener('blur', () => {
   keys.clear();
   if (state.mode === 'drive' && !state.paused && !state.wreckShown) togglePause(true);
@@ -369,8 +380,7 @@ function syncVehicle(v, dt) {
     w.spin.rotation.x = w.front ? v.spin : v.spinR;
   }
   const L = m.lights;
-  L.tailMat.emissiveIntensity = v.braking ? 3.2 : 0.9;
-  for (const k of ['L', 'R']) if (!L.tail[k].broken) L.tail[k].glow.material.opacity = v.braking ? 0.8 : 0.35;
+  L.tailMat.emissiveIntensity = v.braking ? 4.5 : 1.1;
   L.revMat.emissiveIntensity = v.reversing && v.vf < 0.5 ? 2 : 0;
   if (L.revs) for (const r of L.revs) r.visible = L.revMat.emissiveIntensity > 0;
   const haz = v.ai?.crashed || v.damage.wrecked;
@@ -461,7 +471,10 @@ function updateCamera(dt) {
     camera.position.copy(tmpV);
     m.body.getWorldQuaternion(qTmp);
     camera.quaternion.copy(qTmp).multiply(Y180);
-    eTmp.set(-cam.orbitPitch * 0.6 - (mode === 'cockpit' ? 0.04 : 0.02), cam.orbitYaw, 0, 'YXZ');
+    // a slight nod when the cigarette comes up to the lips, so the hand stays in view
+    const sm = mode === 'cockpit' ? m.cockpit?.rigged?.smoke : null;
+    cam.nod = damp(cam.nod || 0, sm?.on ? Math.max(0, sm.reach) * 0.17 : 0, 5, dt || 1 / 60);
+    eTmp.set(-cam.orbitPitch * 0.6 - (mode === 'cockpit' ? 0.04 : 0.02) - cam.nod, cam.orbitYaw, 0, 'YXZ');
     camera.quaternion.multiply(qTmp.setFromEuler(eTmp));
     fov = (mode === 'cockpit' ? 58 : 66) + Math.min(8, v.speed * 0.16);
   }
@@ -471,7 +484,7 @@ function updateCamera(dt) {
   fill.intensity = inside ? 0 : mode === 'menu' ? 12 : 40;
   if (m.cockpit) {
     const ck = m.cockpit;
-    ck.update();
+    ck.update(dt);
     ck.fill.intensity = mode === 'cockpit' ? 0.55 : 0;
     ck.cluster.t -= dt;
     if (mode === 'cockpit' && ck.cluster.t <= 0) {
@@ -600,7 +613,7 @@ function startDrive() {
   $('hud').classList.toggle('hidden', !state.hud);
   $('touch').classList.toggle('hidden', !isTouch);
   $('hud-cam').textContent = CAMS[state.cam].name;
-  toast('W — газ · C — камера · Esc — пауза');
+  toast('W — газ · C — камера · F — закурить · Esc — пауза');
 }
 
 function saveBest() {

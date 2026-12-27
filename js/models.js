@@ -5,6 +5,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { layout, crackTextures } from './cars.js';
 import { radialTex, canvasTex, markShared } from './util.js';
 import { buildCockpit, carveWheel } from './cockpit.js';
+import { buildCabinLights } from './cabinlights.js';
 
 /*
  * Real car models (glTF, CC-BY, see CREDITS.md). Each model is fitted to the
@@ -297,6 +298,8 @@ function prepare(scene, src, def) {
     if (!geo) continue;
     geo.computeBoundingBox();
     geo.computeBoundingSphere();
+    // per-vertex wear for scratched paint (0 = factory finish)
+    if (g.cls === 'paint') geo.setAttribute('dmg', new THREE.BufferAttribute(new Float32Array(geo.attributes.position.count), 1));
     markShared(geo);
     if (g.mat) markShared(g.mat);
     const mesh = new THREE.Mesh(geo, g.mat);
@@ -322,6 +325,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
   shell.add(car);
 
   const paint = new THREE.MeshPhysicalMaterial({ color, metalness: 0.55, roughness: 0.3, clearcoat: 1, clearcoatRoughness: 0.05, envMapIntensity: 1.6 });
+  wearPaint(paint);
   const tailMat = MATS.tail();
   const headMat = { L: MATS.lens(), R: MATS.lens() };
   const hazMat = MATS.amber();
@@ -394,9 +398,13 @@ export function buildModelCar(def, tpl, { color, interior }) {
     head[k] = { group: grp, meshes: headMeshes[k], mat: headMat[k], glow, broken: false, spot: null };
 
     const tg = lampGroup(tpl.lampBox.tail[k], new THREE.Vector3(sx * (lay.hw - 0.25), def.clear + 0.6, -lay.hl), false);
-    const tglow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 }));
-    tglow.scale.set(0.32, 0.32, 1);
-    tglow.position.z = -0.04;
+    // a soft glow shaped like the lamp itself, not a round ball
+    const tb = tpl.lampBox.tail[k];
+    const tsz = tb.isEmpty() ? new THREE.Vector3(0.3, 0.12, 0) : tb.getSize(new THREE.Vector3());
+    const tglow = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ map: getTailGlowTex(), color: 0xff2410, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3, side: THREE.DoubleSide }));
+    tglow.scale.set(Math.max(0.16, Math.abs(tsz.x)) * 1.35, Math.max(0.07, tsz.y) * 1.6, 1);
+    tglow.position.z = -0.03;
+    tglow.visible = false; // the lit lens and bloom are enough; a glow card reads as a red blob
     // reverse and hazard bulbs are only drawn while lit, so no grey blobs on the lamps
     const rev = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff4e8, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.7 }));
     rev.scale.set(0.22, 0.22, 1);
@@ -456,6 +464,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
     }
     cockpit.holder.updateMatrix();
     if (tpl.src.cockpit?.carve) carveWheel(byRole.interior || [], cockpit);
+    cockpit.lights = buildCabinLights({ root: cockpit.root, eye: cockpit.eye, center: cockpit.center, meshes: byRole.interior || [], spinner: cockpit.spinner, R: cockpit.R });
   }
 
   const v3 = (a) => new THREE.Vector3(a[0], a[1], a[2]);
@@ -502,8 +511,15 @@ export function glassDecal(model, which, level) {
   const geo = new DecalGeometry(hit.object, hit.point, helper.rotation, sz);
   // DecalGeometry is in world space: bring it into the shell
   geo.applyMatrix4(_m4.copy(shell.matrixWorld).invert());
-  const tex = crackTextures()[Math.min(1, level - 1)];
-  const mat = new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, opacity: which === 'ws' ? 0.9 : 1 });
+  // windscreens are laminated (a web), side and rear glass is tempered (crazes all over)
+  const T = crackTextures();
+  const tex = which === 'ws' ? T[Math.min(1, level - 1)] : T[2];
+  // cracks only show where light catches them: lit, glossy, never glowing in the dark
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex, color: 0xc4ccd4, roughness: 0.18, metalness: 0, envMapIntensity: 2.2,
+    emissive: 0xdfe6ee, emissiveMap: tex, emissiveIntensity: 0.14,
+    transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, side: THREE.DoubleSide, // seen from the cabin too
+  });
   const mesh = new THREE.Mesh(geo, mat);
   if (gl.decals[which]) {
     shell.remove(gl.decals[which]);
@@ -512,6 +528,58 @@ export function glassDecal(model, which, level) {
   gl.decals[which] = mesh;
   shell.add(mesh);
   return mesh;
+}
+
+/*
+ * Scratched, crumpled paint: where the body was hit (per-vertex wear) the
+ * clearcoat goes dull, the colour darkens with grime and streaky scrapes
+ * show grey primer and bare steel.
+ */
+function wearPaint(mat) {
+  mat.customProgramCacheKey = () => 'wearPaint';
+  mat.onBeforeCompile = (sh) => {
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\nattribute float dmg;\nvarying float vDmg;\nvarying vec3 vObj;')
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\nvDmg = dmg;\nvObj = position;');
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>
+varying float vDmg;
+varying vec3 vObj;
+float wHash(vec3 p) { p = fract(p * 0.3183099 + 0.1); p *= 17.0; return fract(p.x * p.y * p.z * (p.x + p.y + p.z)); }
+float wNoise(vec3 x) {
+  vec3 i = floor(x), f = fract(x);
+  f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(wHash(i), wHash(i + vec3(1,0,0)), f.x), mix(wHash(i + vec3(0,1,0)), wHash(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(wHash(i + vec3(0,0,1)), wHash(i + vec3(1,0,1)), f.x), mix(wHash(i + vec3(0,1,1)), wHash(i + vec3(1,1,1)), f.x), f.y), f.z);
+}
+float wScr = 0.0, wK = 0.0;`)
+      .replace('#include <color_fragment>', `#include <color_fragment>
+wK = smoothstep(0.05, 0.9, vDmg);
+if (wK > 0.0) {
+  // long horizontal scrapes (things slide along the body) broken up by blotches
+  float streak = wNoise(vec3(vObj.x * 3.0, vObj.y * 95.0, vObj.z * 3.0));
+  float fine = wNoise(vec3(vObj.x * 9.0, vObj.y * 260.0, vObj.z * 9.0));
+  float blot = wNoise(vObj * 7.0);
+  wScr = smoothstep(0.62, 0.8, streak * 0.65 + fine * 0.35) * smoothstep(0.25, 0.75, wK + blot * 0.4 - 0.2);
+  vec3 primer = mix(vec3(0.26, 0.27, 0.27), vec3(0.55, 0.56, 0.58), smoothstep(0.4, 0.9, fine));
+  diffuseColor.rgb *= 1.0 - 0.45 * wK * (0.5 + blot * 0.5);
+  diffuseColor.rgb = mix(diffuseColor.rgb, primer, wScr);
+}`)
+      .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\nroughnessFactor = mix(roughnessFactor, 0.62, wK * 0.85);\nroughnessFactor = mix(roughnessFactor, 0.35, wScr);')
+      .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\nmetalnessFactor = mix(metalnessFactor, 0.15, wK * 0.6);\nmetalnessFactor = mix(metalnessFactor, 0.9, wScr * step(0.5, fract(vObj.y * 40.0)));')
+      .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat *= 1.0 - min(1.0, wK * 1.4);');
+  };
+}
+
+let tailGlowCache = null;
+function getTailGlowTex() {
+  if (tailGlowCache) return tailGlowCache;
+  tailGlowCache = markShared(canvasTex(128, 64, (g, w, h) => {
+    g.filter = 'blur(9px)';
+    g.fillStyle = 'rgba(255,255,255,0.9)';
+    g.fillRect(w * 0.2, h * 0.28, w * 0.6, h * 0.44);
+  }));
+  return tailGlowCache;
 }
 
 // a headlamp seen head-on: a small hot core in a faint halo

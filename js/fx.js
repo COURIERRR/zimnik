@@ -169,6 +169,9 @@ export class Effects {
   }
 }
 
+const _box = new THREE.Box3();
+const _e = new THREE.Euler();
+
 /* Detached car parts and knocked-over posts. */
 export class Debris {
   constructor(scene) {
@@ -205,13 +208,27 @@ export class Debris {
       o.rotation.x += d.ang.x * dt;
       o.rotation.y += d.ang.y * dt;
       o.rotation.z += d.ang.z * dt;
-      if (o.position.y < 0.1) {
-        o.position.y = 0.1;
-        if (d.vel.y < 0) d.vel.y *= -0.3;
-        d.vel.x *= 0.82;
-        d.vel.z *= 0.82;
-        d.ang.multiplyScalar(0.75);
-        if (d.vel.lengthSq() < 0.08) d.rest = true;
+      // the lowest point of the part, not its pivot, touches the road
+      _box.setFromObject(o);
+      const low = _box.min.y;
+      if (low < 0.015) {
+        o.position.y += 0.015 - low;
+        if (d.vel.y < 0) d.vel.y *= -0.22;
+        // sliding friction on packed snow, and it tips over onto a flat side
+        const fr = Math.exp(-2.2 * dt);
+        d.vel.x *= fr;
+        d.vel.z *= fr;
+        d.ang.multiplyScalar(Math.exp(-5 * dt));
+        _e.setFromQuaternion(o.quaternion, 'YXZ');
+        const flat = (a) => Math.round(a / Math.PI) * Math.PI;
+        const k = 1 - Math.exp(-6 * dt);
+        _e.x += (flat(_e.x) - _e.x) * k;
+        _e.z += (flat(_e.z) - _e.z) * k;
+        o.quaternion.setFromEuler(_e);
+        if (d.vel.lengthSq() < 0.04 && Math.abs(d.vel.y) < 0.2) {
+          d.settle = (d.settle || 0) + dt;
+          if (d.settle > 0.6) d.rest = true;
+        }
       }
     }
   }

@@ -420,16 +420,107 @@ export function brokenTexture(def, color, which) {
 let crackTex = null;
 export function crackTextures() {
   if (!crackTex) {
-    crackTex = [1, 2].map((lvl) => canvasTex(512, 256, (g, w, h) => {
+    crackTex = [1, 2].map((lvl) => canvasTex(1024, 512, (g, w, h) => {
       g.clearRect(0, 0, w, h);
-      drawCracks(g, 0, 0, w, h, false);
-      if (lvl > 1) {
-        drawCracks(g, 0, 0, w * 0.6, h, true);
-        drawCracks(g, w * 0.4, 0, w * 0.6, h, false);
-      }
+      drawWeb(g, w * (0.28 + Math.random() * 0.12), h * (0.38 + Math.random() * 0.2), w, h, lvl > 1 ? 0.95 : 0.45);
+      if (lvl > 1) drawWeb(g, w * (0.62 + Math.random() * 0.12), h * (0.5 + Math.random() * 0.2), w, h, 0.6);
     }));
+    // tempered side and rear glass: the whole pane crazes into small cubes
+    crackTex.push(canvasTex(1024, 512, (g, w, h) => drawTempered(g, w, h)));
   }
   return crackTex;
+}
+
+/* Laminated windscreen: a crushed star at the impact, long radial runs and a few rings. */
+function drawWeb(g, cx, cy, w, h, size) {
+  const len = Math.max(w, h) * size;
+  const R = Math.random;
+  const crush = g.createRadialGradient(cx, cy, 0, cx, cy, len * 0.07);
+  crush.addColorStop(0, 'rgba(225,232,238,0.75)');
+  crush.addColorStop(1, 'rgba(225,232,238,0)');
+  g.fillStyle = crush;
+  g.beginPath();
+  g.arc(cx, cy, len * 0.07, 0, Math.PI * 2);
+  g.fill();
+  const rays = 14 + Math.floor(R() * 8);
+  const ends = [];
+  for (let i = 0; i < rays; i++) {
+    let a = (i / rays) * Math.PI * 2 + (R() - 0.5) * 0.35;
+    let px = cx, py = cy;
+    const pts = [[px, py]];
+    const L = len * (0.35 + R() * 0.65);
+    for (let d = 0; d < L;) {
+      const st = 6 + R() * 16;
+      d += st;
+      a += (R() - 0.5) * 0.22;
+      px += Math.cos(a) * st;
+      py += Math.sin(a) * st;
+      pts.push([px, py]);
+    }
+    ends.push(pts);
+    for (let s = 1; s < pts.length; s++) {
+      const t = s / pts.length;
+      g.strokeStyle = `rgba(220,228,236,${0.55 * (1 - t) + 0.12})`;
+      g.lineWidth = 1.4 * (1 - t) + 0.5;
+      g.beginPath();
+      g.moveTo(pts[s - 1][0], pts[s - 1][1]);
+      g.lineTo(pts[s][0], pts[s][1]);
+      g.stroke();
+      // fine side branches
+      if (R() < 0.12) {
+        const b = Math.atan2(pts[s][1] - pts[s - 1][1], pts[s][0] - pts[s - 1][0]) + (R() < 0.5 ? 1 : -1) * (0.5 + R() * 0.6);
+        g.lineWidth = 0.6;
+        g.beginPath();
+        g.moveTo(pts[s][0], pts[s][1]);
+        g.lineTo(pts[s][0] + Math.cos(b) * (10 + R() * 30), pts[s][1] + Math.sin(b) * (10 + R() * 30));
+        g.stroke();
+      }
+    }
+  }
+  // concentric rings between neighbouring rays, close to the centre
+  for (let ring = 1; ring <= 5; ring++) {
+    g.strokeStyle = `rgba(215,224,232,${0.4 - ring * 0.06})`;
+    g.lineWidth = 0.8;
+    for (let i = 0; i < ends.length; i++) {
+      const A = ends[i], B = ends[(i + 1) % ends.length];
+      const k = Math.min(ring * 2, A.length - 1, B.length - 1);
+      if (k < 1 || R() < 0.3) continue;
+      g.beginPath();
+      g.moveTo(A[k][0], A[k][1]);
+      g.quadraticCurveTo((A[k][0] + B[k][0]) / 2 + (R() - 0.5) * 8, (A[k][1] + B[k][1]) / 2 + (R() - 0.5) * 8, B[k][0], B[k][1]);
+      g.stroke();
+    }
+  }
+}
+
+function drawTempered(g, w, h) {
+  const R = Math.random;
+  g.fillStyle = 'rgba(200,210,220,0.22)';
+  g.fillRect(0, 0, w, h);
+  const step = 14;
+  const nx = Math.ceil(w / step) + 1, ny = Math.ceil(h / step) + 1;
+  const P = [];
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) P.push([i * step + (R() - 0.5) * step * 0.8, j * step + (R() - 0.5) * step * 0.8]);
+  g.strokeStyle = 'rgba(225,232,240,0.38)';
+  g.lineWidth = 0.7;
+  g.beginPath();
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) {
+    const p = P[j * nx + i];
+    if (i + 1 < nx && R() < 0.85) { const q = P[j * nx + i + 1]; g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
+    if (j + 1 < ny && R() < 0.85) { const q = P[(j + 1) * nx + i]; g.moveTo(p[0], p[1]); g.lineTo(q[0], q[1]); }
+  }
+  g.stroke();
+  // the hole where the glass fell out
+  const cx = w * (0.3 + R() * 0.4), cy = h * (0.35 + R() * 0.3);
+  g.globalCompositeOperation = 'destination-out';
+  g.beginPath();
+  for (let i = 0; i <= 24; i++) {
+    const a = (i / 24) * Math.PI * 2, r = h * (0.22 + R() * 0.12);
+    const px = cx + Math.cos(a) * r * 1.6, py = cy + Math.sin(a) * r;
+    i ? g.lineTo(px, py) : g.moveTo(px, py);
+  }
+  g.fill();
+  g.globalCompositeOperation = 'source-over';
 }
 
 // ---------- geometry ----------

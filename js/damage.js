@@ -92,6 +92,9 @@ export function deformMesh(mesh, wp, wd, depth, radius) {
   const pos = geo.attributes.position;
   const orig = mesh.userData.orig;
   const r2 = radius * radius;
+  const nrm0 = geo.attributes.normal;
+  const wear = geo.attributes.dmg || null;
+  const sheet = mesh.userData.cls === 'paint';
   // vertices sit in the cell of their original position
   const moved = [];
   for (const k of cellsAround(grid, lp, radius + maxDef, _cells)) {
@@ -107,9 +110,14 @@ export function deformMesh(mesh, wp, wd, depth, radius) {
       const ox = orig[i * 3], oy = orig[i * 3 + 1], oz = orig[i * 3 + 2];
       // noise keyed on the original position so split vertices on seams move together
       const n = hash3(ox * 3.1 / sc, oy * 3.1 / sc, oz * 3.1 / sc) - 0.5;
-      let nx = x + ld.x * kk * (1 + n * 0.7);
-      let ny = y + ld.y * kk + n * kk * 0.3;
-      let nz = z + ld.z * kk * (1 + n * 0.7);
+      // sheet metal buckles into folds across the push, not into a smooth bowl
+      const s = (ox * ld.x + oy * ld.y + oz * ld.z) / sc;
+      const fold = sheet ? Math.sin(s * 24 + n * 2.2) * kk * 0.32 + Math.sin(s * 57 + oy * 31 / sc) * kk * 0.1 : 0;
+      const jit = sheet ? n : n * 0.15; // chrome and plastic bend smoothly instead of crinkling
+      const vnx = nrm0.getX(i), vny = nrm0.getY(i), vnz = nrm0.getZ(i);
+      let nx = x + ld.x * kk * (1 + jit * 0.7) + vnx * fold;
+      let ny = y + ld.y * kk + jit * kk * 0.3 + vny * fold;
+      let nz = z + ld.z * kk * (1 + jit * 0.7) + vnz * fold;
       const ex = nx - ox, ey = ny - oy, ez = nz - oz;
       const el = Math.hypot(ex, ey, ez);
       if (el > maxDef) {
@@ -118,11 +126,13 @@ export function deformMesh(mesh, wp, wd, depth, radius) {
         nz = oz + (ez / el) * maxDef;
       }
       pos.setXYZ(i, nx, ny, nz);
+      if (wear) wear.setX(i, Math.min(1, wear.getX(i) + f * (0.35 + depth / sc * 2.5)));
       moved.push(i);
     }
   }
   if (!moved.length) return;
   pos.needsUpdate = true;
+  if (wear) wear.needsUpdate = true;
   // recompute normals of the moved vertices from the triangles around them
   const nrm = geo.attributes.normal;
   const hit = grid.mark || (grid.mark = new Uint8Array(pos.count));
@@ -261,9 +271,12 @@ export class Damage {
     for (const [name, zn, label] of [['fbumper', 'front', 'передний'], ['rbumper', 'rear', 'задний']]) {
       const p = P[name];
       if (z[zn] >= 28 && p && !p.droop && !p.gone) {
-        p.droop = true;
-        p.obj.rotation.z = (ll > 0 ? -1 : 1) * 0.1;
-        p.obj.position.y -= 0.06;
+        // the struck corner tears off its clips and drops; the other end still holds
+        p.droop = { side: ll > 0 ? 1 : -1, a: 0.17 + Math.random() * 0.06, t: Math.random() * 10 };
+        p.obj.rotation.z = -p.droop.side * p.droop.a;
+        p.obj.rotation.y = p.droop.side * (zn === 'front' ? 0.05 : -0.05);
+        p.obj.position.y -= this.v.hw * 0.8 * Math.sin(p.droop.a);
+        this.say(`Оторвало крепление: ${label} бампер волочится`);
       }
       if (z[zn] >= 58) off(name, `Оторвало ${label} бампер`);
     }
@@ -289,13 +302,37 @@ export class Damage {
   detach(obj, nx, nz) {
     const v = this.v;
     obj.traverse((o) => (o.userData.detached = true));
+    // torn off parts keep most of the car's speed, skid and tumble along the road
     const vel = new THREE.Vector3(
-      v.vx * 0.8 - nx * 2.5 + (Math.random() - 0.5) * 2,
-      2 + Math.random() * 2.5,
-      v.vz * 0.8 - nz * 2.5 + (Math.random() - 0.5) * 2,
+      v.vx * 0.7 - nx * 1.4 + (Math.random() - 0.5) * 1.2,
+      0.6 + Math.random() * 1.2,
+      v.vz * 0.7 - nz * 1.4 + (Math.random() - 0.5) * 1.2,
     );
-    const ang = new THREE.Vector3((Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9, (Math.random() - 0.5) * 9);
+    const ang = new THREE.Vector3((Math.random() - 0.5) * 3, (Math.random() - 0.5) * 4, (Math.random() - 0.5) * 3);
     this.g.debris.add(obj, vel, ang);
+  }
+
+  /* A bumper hanging by one end bounces with the body and drags sparks on the road. */
+  updateHanging(dt) {
+    const v = this.v, P = v.model.parts;
+    for (const name of ['fbumper', 'rbumper']) {
+      const p = P[name];
+      if (!p || !p.droop || p.gone) continue;
+      const D = p.droop;
+      const sp = Math.min(1, v.speed / 25);
+      D.t += dt * (6 + v.speed * 0.5);
+      const bounce = Math.sin(D.t) * 0.025 * sp + Math.sin(D.t * 2.3) * 0.01 * sp - v.accLong * 0.002;
+      p.obj.rotation.z = -D.side * (D.a + bounce);
+      D.spark = (D.spark || 0) - dt;
+      if (v.speed > 4 && D.spark <= 0) {
+        D.spark = 0.05 + Math.random() * 0.08;
+        p.obj.updateWorldMatrix(true, false);
+        const end = new THREE.Vector3(D.side * v.hw * 0.8, -0.18, 0);
+        p.obj.localToWorld(end);
+        const fx = Math.sin(v.yaw), fz = Math.cos(v.yaw);
+        this.g.fx.sparks(end.x, 0.08, end.z, fx, fz, 1.5);
+      }
+    }
   }
 
   glassFx(obj) {
@@ -364,6 +401,7 @@ export class Damage {
   }
 
   update(dt) {
+    this.updateHanging(dt);
     if (this.engine >= 55 && !this.wrecked) return;
     this.smokeT -= dt;
     if (this.smokeT > 0) return;

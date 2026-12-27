@@ -178,6 +178,40 @@ export class GameAudio {
     }
   }
 
+  /* Cigarette sounds, synthesised: lighter strike, the drag and the exhale. */
+  cig(kind) {
+    if (!this.ctx || !this.noise) return;
+    const ctx = this.ctx, t = ctx.currentTime;
+    const burst = (type, freq, q, vol, a, d, off = 0) => {
+      const src = ctx.createBufferSource();
+      src.buffer = this.noise;
+      const f = ctx.createBiquadFilter();
+      f.type = type;
+      f.frequency.value = freq;
+      f.Q.value = q;
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.0001, t + off);
+      g.gain.linearRampToValueAtTime(vol, t + off + a);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + off + a + d);
+      src.connect(f).connect(g).connect(this.master);
+      src.start(t + off, Math.random() * 0.5);
+      src.stop(t + off + a + d + 0.05);
+      return f;
+    };
+    if (kind === 'lighter') {
+      burst('highpass', 3500, 0.7, 0.5, 0.002, 0.03); // the click
+      burst('bandpass', 5200, 1.2, 0.22, 0.005, 0.09, 0.03); // flint
+      burst('bandpass', 1400, 0.6, 0.05, 0.12, 1.2, 0.08); // the flame
+    } else if (kind === 'inhale') {
+      const f = burst('bandpass', 900, 0.9, 0.06, 0.35, 0.9);
+      f.frequency.linearRampToValueAtTime(1500, t + 1.1);
+      for (let i = 0; i < 7; i++) burst('highpass', 4000, 1, 0.05 + Math.random() * 0.05, 0.001, 0.012, 0.2 + Math.random() * 0.9); // crackle
+    } else if (kind === 'exhale') {
+      const f = burst('lowpass', 1100, 0.5, 0.08, 0.15, 1.3);
+      f.frequency.linearRampToValueAtTime(500, t + 1.4);
+    }
+  }
+
   glass(near = true) {
     if (!this.ctx) return;
     this.play('glass.wav', near ? 0.6 : 0.2, 0.9 + Math.random() * 0.25);
