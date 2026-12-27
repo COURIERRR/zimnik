@@ -18,10 +18,10 @@ function mats() {
   M.hub = new THREE.MeshStandardMaterial({ color: 0x0e0e0f, roughness: 0.7 });
   M.trim = new THREE.MeshStandardMaterial({ color: 0xa8adb4, roughness: 0.28, metalness: 1 });
   M.stitch = new THREE.MeshStandardMaterial({ color: 0x5a5a5a, roughness: 0.8 });
-  M.glove = new THREE.MeshPhysicalMaterial({ color: 0x18181a, roughness: 0.55, metalness: 0, sheen: 0.6, sheenColor: new THREE.Color(0x6a6d72), sheenRoughness: 0.5 });
-  M.glovePanel = new THREE.MeshStandardMaterial({ color: 0x2a2b2e, roughness: 0.42 });
+  M.glove = new THREE.MeshPhysicalMaterial({ color: 0x3a3634, roughness: 0.55, metalness: 0, sheen: 0.6, sheenColor: new THREE.Color(0x6a6d72), sheenRoughness: 0.5 });
+  M.glovePanel = new THREE.MeshStandardMaterial({ color: 0x4a4542, roughness: 0.42 });
   M.gloveStripe = new THREE.MeshStandardMaterial({ color: 0x74777d, roughness: 0.5 });
-  M.sleeve = new THREE.MeshStandardMaterial({ color: 0x1c1f25, roughness: 0.95 });
+  M.sleeve = new THREE.MeshStandardMaterial({ color: 0x3b3833, roughness: 0.95 });
   M.panel = new THREE.MeshStandardMaterial({ color: 0x070707, roughness: 0.9 });
   M.mirrorFrame = new THREE.MeshStandardMaterial({ color: 0x0f0f10, roughness: 0.7 });
   for (const m of Object.values(M)) markShared(m);
@@ -390,8 +390,8 @@ export function buildCockpit(def, lay, info, opts = {}) {
 
   // camera position relative to the wheel (car space)
   // cold snow light coming through the windscreen, so the gloves and the wheel read in the dark
-  const fill = new THREE.PointLight(0xc0cce0, 0, 1.6, 1.5);
-  fill.position.copy(center).add(new THREE.Vector3(0, 0.35, 0.35));
+  const fill = new THREE.PointLight(0xffc89a, 0, 2.2, 1.4);
+  fill.position.copy(center).add(new THREE.Vector3(0, 0.38, 0.3));
   root.add(fill);
 
   const eye = center.clone().add(new THREE.Vector3(...(opts.eyeOffset || [0, 0.235, -0.5])));

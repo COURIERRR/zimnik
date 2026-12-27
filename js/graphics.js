@@ -18,14 +18,23 @@ export const QUALITY = {
 };
 
 const FinishShader = {
-  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, vignette: { value: 0.32 }, grain: { value: 0.035 } },
+  uniforms: { tDiffuse: { value: null }, time: { value: 0 }, vignette: { value: 0.45 }, grain: { value: 0.055 } },
   vertexShader: /* glsl */ `varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.); }`,
   fragmentShader: /* glsl */ `
     uniform sampler2D tDiffuse; uniform float time, vignette, grain; varying vec2 vUv;
     float h(vec2 p){ return fract(sin(dot(p, vec2(12.9898, 78.233))) * 43758.5453); }
     void main(){
-      vec4 c = texture2D(tDiffuse, vUv);
       vec2 d = vUv - 0.5;
+      // slight lens fringing towards the edges
+      vec2 ca = d * 0.0035 * dot(d, d) * 4.0;
+      vec4 c = texture2D(tDiffuse, vUv);
+      c.r = texture2D(tDiffuse, vUv + ca).r;
+      c.b = texture2D(tDiffuse, vUv - ca).b;
+      // warm sodium/halogen grade: lifted warm blacks, softer saturation
+      float l = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+      c.rgb = mix(vec3(l), c.rgb, 0.82);
+      c.rgb *= vec3(1.07, 0.98, 0.84);
+      c.rgb += vec3(0.012, 0.008, 0.004) * (1.0 - l);
       c.rgb *= 1.0 - vignette * smoothstep(0.25, 0.85, length(d * vec2(1.15, 1.0)));
       c.rgb += (h(vUv * 1000.0 + fract(time) * 37.0) - 0.5) * grain;
       gl_FragColor = c;
@@ -95,7 +104,8 @@ export class Graphics {
     const rt = new THREE.WebGLRenderTarget(size.x, size.y, { type: THREE.HalfFloatType, samples: this.q.samples });
     const c = (this.composer = new EffectComposer(this.renderer, rt));
     c.addPass(new RenderPass(this.scene, this.camera));
-    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.7, 0.55, 1.8);
+    // tight bloom: lamps get a small halo, not a blob
+    this.bloom = new UnrealBloomPass(new THREE.Vector2(size.x / 2, size.y / 2), 0.42, 0.18, 2.2);
     c.addPass(this.bloom);
     c.addPass(new OutputPass());
     this.finish = new ShaderPass(FinishShader);
@@ -119,8 +129,10 @@ export class Graphics {
     const envMap = this.pmrem.fromEquirectangular(hdr).texture;
     this.scene.environment = envMap;
     this.scene.environmentIntensity = env;
-    this.scene.background = hdr;
-    this.scene.backgroundIntensity = background;
+    if (background > 0) {
+      this.scene.background = hdr;
+      this.scene.backgroundIntensity = background;
+    } else hdr.dispose();
     return envMap;
   }
 }

@@ -4,7 +4,7 @@ import { mulberry32, canvasTex, radialTex, hash3, clamp, wrapAngle, markShared }
 
 export const SPACING = 2; // metres between centre-line points
 export const CHUNK = 60; // points per chunk (120 m)
-export const ROAD_W = 8;
+export const ROAD_W = 11;
 export const LANE = ROAD_W / 4; // lane centre offset from the middle
 const HW = ROAD_W / 2;
 const CELL = 8; // spatial hash cell for tree colliders
@@ -329,10 +329,10 @@ class Snowfall {
           vec4 mv = viewMatrix * wp;
           float depth = -mv.z;
           gl_Position = projectionMatrix * mv;
-          gl_PointSize = inCar ? 0.0 : min(64.0, size * 0.05 * scale / max(depth, 0.05));
+          gl_PointSize = inCar ? 0.0 : min(14.0, size * 0.038 * scale / max(depth, 0.05));
           float lit = (beam(wp.xyz, headL) + beam(wp.xyz, headR)) * lightOn;
-          vCol = vec3(0.07, 0.085, 0.11) + vec3(1.0, 0.82, 0.6) * lit * 4.0;
-          vAlpha = smoothstep(0.25, 1.4, depth) * (1.0 - smoothstep(18.0, 22.0, depth));
+          vCol = vec3(0.075, 0.068, 0.06) + vec3(1.0, 0.8, 0.56) * lit * 4.0;
+          vAlpha = smoothstep(1.2, 3.5, depth) * (1.0 - smoothstep(18.0, 22.0, depth));
         }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D map;
@@ -431,7 +431,7 @@ export class World {
       map: makeBranchTexture(), vertexColors: true, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.92,
     }));
     this.mBranch.alphaToCoverage = true;
-    this.mTrunk = markShared(new THREE.MeshStandardMaterial({ color: 0x3a2a20, roughness: 1 }));
+    this.mTrunk = markShared(new THREE.MeshStandardMaterial({ color: 0x1f1712, roughness: 1 }));
     this.mCrown = markShared(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }));
     this.gPost = markShared(new THREE.BoxGeometry(0.1, 1.25, 0.1).translate(0, 0.625, 0));
     this.gBand = markShared(new THREE.BoxGeometry(0.106, 0.22, 0.106).translate(0, 1.02, 0));
@@ -610,7 +610,7 @@ export class World {
           const x = p.x + lx * lat * side + fx * along;
           const z = p.z + lz * lat * side + fz * along;
           if (!this.clearOfRoad(x, z, i, HW + 3.4)) continue;
-          trees.push({ x, z, s: 0.65 + rng() * 0.8, rot: rng() * Math.PI * 2, tint: 0.75 + rng() * 0.4, sy: 0.85 + rng() * 0.35 });
+          trees.push({ x, z, s: 1.0 + rng() * 0.9, rot: rng() * Math.PI * 2, tint: 0.75 + rng() * 0.4, sy: 0.85 + rng() * 0.35 });
         }
       }
     }

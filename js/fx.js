@@ -12,7 +12,8 @@ void main() {
   vec4 mv = modelViewMatrix * vec4(position, 1.0);
   gl_Position = projectionMatrix * mv;
   gl_PointSize = size * scale / max(0.1, -mv.z);
-  vAlpha = alpha;
+  // fade particles that drift right into the lens instead of drawing huge discs
+  vAlpha = alpha * smoothstep(1.5, 4.0, -mv.z);
   vColor = pcolor;
 }`;
 const FRAG = `
@@ -158,7 +159,7 @@ export class Effects {
     for (let i = 0; i < n; i++) {
       this.norm.spawn(x + (R() - 0.5) * 0.3, 0.12, z + (R() - 0.5) * 0.3,
         vx * 0.25 + (R() - 0.5) * 1.5, 0.6 + R() * 1.4, vz * 0.25 + (R() - 0.5) * 1.5,
-        0.6 + R() * 0.5, 0.1 + R() * 0.1, 0.92, 0.95, 1, 0.3, 3.5, 0.7, 1.2);
+        0.6 + R() * 0.5, 0.1 + R() * 0.1, 0.42, 0.38, 0.33, 0.3, 3.5, 0.7, 1.2);
     }
   }
 

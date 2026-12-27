@@ -3,7 +3,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { DecalGeometry } from 'three/addons/geometries/DecalGeometry.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { layout, crackTextures } from './cars.js';
-import { radialTex, markShared } from './util.js';
+import { radialTex, canvasTex, markShared } from './util.js';
 import { buildCockpit, carveWheel } from './cockpit.js';
 
 /*
@@ -87,7 +87,7 @@ const MATS = {
   black: () => new THREE.MeshStandardMaterial({ color: 0x0e0f11, metalness: 0.1, roughness: 0.62 }),
   under: () => new THREE.MeshStandardMaterial({ color: 0x15171a, metalness: 0.2, roughness: 0.8 }),
   interior: () => new THREE.MeshStandardMaterial({ color: 0x1c1d20, metalness: 0, roughness: 0.85 }),
-  lens: () => new THREE.MeshStandardMaterial({ color: 0xf4f2ea, emissive: 0xfff2d8, emissiveIntensity: 6, roughness: 0.1 }),
+  lens: () => new THREE.MeshStandardMaterial({ color: 0xf4f2ea, emissive: 0xffe2b8, emissiveIntensity: 2.4, roughness: 0.1 }),
   tail: () => new THREE.MeshStandardMaterial({ color: 0x5a0606, emissive: 0xff1608, emissiveIntensity: 0.9, roughness: 0.25 }),
   amber: () => new THREE.MeshStandardMaterial({ color: 0x7a4206, emissive: 0xff8a00, emissiveIntensity: 0, roughness: 0.25 }),
 };
@@ -372,6 +372,7 @@ export function buildModelCar(def, tpl, { color, interior }) {
 
   // lamps: glow sprites, spot anchors, reverse and hazard bulbs
   const glowTex = radialTex(128, [[0, 'rgba(255,255,255,1)'], [0.15, 'rgba(255,245,225,0.55)'], [1, 'rgba(255,240,210,0)']]);
+  const flareTex = getFlareTex();
   const lampGroup = (b, fallback, front) => {
     const g = new THREE.Group();
     if (b.isEmpty()) g.position.copy(fallback);
@@ -385,15 +386,15 @@ export function buildModelCar(def, tpl, { color, interior }) {
   for (const k of ['L', 'R']) {
     const sx = k === 'L' ? 1 : -1;
     const grp = lampGroup(tpl.lampBox.head[k], new THREE.Vector3(sx * (lay.hw - 0.3), def.clear + 0.45, lay.hl), true);
-    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xfff1d0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.45 }));
-    glow.scale.set(0.55, 0.55, 1);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: flareTex, color: 0xffe6c0, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.9 }));
+    glow.scale.set(1.1, 1.1, 1);
     glow.position.z = 0.05;
     grp.add(glow);
     head[k] = { group: grp, meshes: headMeshes[k], mat: headMat[k], glow, broken: false, spot: null };
 
     const tg = lampGroup(tpl.lampBox.tail[k], new THREE.Vector3(sx * (lay.hw - 0.25), def.clear + 0.6, -lay.hl), false);
-    const tglow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.35 }));
-    tglow.scale.set(0.45, 0.45, 1);
+    const tglow = new THREE.Sprite(new THREE.SpriteMaterial({ map: glowTex, color: 0xff2a1a, blending: THREE.AdditiveBlending, depthWrite: false, transparent: true, opacity: 0.3 }));
+    tglow.scale.set(0.32, 0.32, 1);
     tglow.position.z = -0.04;
     const rev = new THREE.Mesh(new THREE.SphereGeometry(0.03, 8, 6), revMat);
     rev.position.set(-sx * 0.12, -0.03, 0.01);
@@ -504,4 +505,44 @@ export function glassDecal(model, which, level) {
   gl.decals[which] = mesh;
   shell.add(mesh);
   return mesh;
+}
+
+// a headlamp seen through a cold lens: a small hot core with thin star rays
+let flareTexCache = null;
+function getFlareTex() {
+  if (flareTexCache) return flareTexCache;
+  flareTexCache = markShared(canvasTex(256, 256, (g, w, h) => {
+    const cx = w / 2, cy = h / 2;
+    g.globalCompositeOperation = 'lighter';
+    const core = g.createRadialGradient(cx, cy, 0, cx, cy, w * 0.16);
+    core.addColorStop(0, 'rgba(255,255,255,1)');
+    core.addColorStop(0.18, 'rgba(255,246,228,0.9)');
+    core.addColorStop(0.5, 'rgba(255,220,170,0.18)');
+    core.addColorStop(1, 'rgba(255,200,140,0)');
+    g.fillStyle = core;
+    g.fillRect(0, 0, w, h);
+    const ray = (ang, len, wid, a) => {
+      g.save();
+      g.translate(cx, cy);
+      g.rotate(ang);
+      const gr = g.createLinearGradient(-len, 0, len, 0);
+      gr.addColorStop(0, 'rgba(255,230,200,0)');
+      gr.addColorStop(0.5, `rgba(255,240,220,${a})`);
+      gr.addColorStop(1, 'rgba(255,230,200,0)');
+      g.fillStyle = gr;
+      g.beginPath();
+      g.moveTo(-len, 0);
+      g.lineTo(0, -wid);
+      g.lineTo(len, 0);
+      g.lineTo(0, wid);
+      g.closePath();
+      g.fill();
+      g.restore();
+    };
+    ray(0, w * 0.5, 1.6, 0.75);
+    ray(Math.PI / 2, w * 0.3, 1.2, 0.45);
+    ray(Math.PI / 4, w * 0.22, 1, 0.3);
+    ray(-Math.PI / 4, w * 0.22, 1, 0.3);
+  }));
+  return flareTexCache;
 }

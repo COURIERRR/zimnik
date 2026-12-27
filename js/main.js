@@ -22,12 +22,13 @@ try {
 renderer.outputColorSpace = THREE.SRGBColorSpace;
 
 const scene = new THREE.Scene();
-const FOG = new THREE.Color(0x0a0f18);
+// warm, overcast snowy haze instead of a clear starry sky
+const FOG = new THREE.Color(0x1a1410);
 scene.background = FOG;
-scene.fog = new THREE.FogExp2(FOG, 0.0115);
+scene.fog = new THREE.FogExp2(FOG, 0.017);
 const camera = new THREE.PerspectiveCamera(65, innerWidth / innerHeight, 0.05, 900);
-scene.add(new THREE.HemisphereLight(0x8098c0, 0x2a3140, 0.1));
-const moon = new THREE.DirectionalLight(0xa9bde0, 0.25);
+scene.add(new THREE.HemisphereLight(0x8a7f74, 0x2a221c, 0.12));
+const moon = new THREE.DirectionalLight(0x9aa3b0, 0.12);
 const MOON_DIR = new THREE.Vector3(-0.45, 0.8, 0.35).normalize();
 moon.shadow.camera.left = moon.shadow.camera.bottom = -45;
 moon.shadow.camera.right = moon.shadow.camera.top = 45;
@@ -50,7 +51,7 @@ const audio = new GameAudio();
 // so materials never recompile when cars are rebuilt or lamps break.
 const SPOT_I = 320;
 // warm halogen headlights
-const spots = { L: new THREE.SpotLight(0xffd2a0, SPOT_I, 150, 0.5, 0.55, 1.25), R: new THREE.SpotLight(0xffd2a0, SPOT_I, 150, 0.5, 0.55, 1.25) };
+const spots = { L: new THREE.SpotLight(0xffcf98, SPOT_I, 170, 0.56, 0.9, 1.2), R: new THREE.SpotLight(0xffcf98, SPOT_I, 170, 0.56, 0.9, 1.2) };
 for (const s of Object.values(spots)) {
   s.target = new THREE.Object3D();
   scene.add(s, s.target);
@@ -58,7 +59,7 @@ for (const s of Object.values(spots)) {
 }
 // soft fill from the camera onto the player's car, and a dim dashboard glow
 // for the cockpit view; both always exist so the light count never changes
-const fill = new THREE.SpotLight(0xb8c8e8, 0, 16, 0.32, 0.8, 2);
+const fill = new THREE.SpotLight(0xe8d8c4, 0, 18, 0.45, 0.9, 2);
 fill.target = new THREE.Object3D();
 scene.add(fill, fill.target);
 const dash = new THREE.PointLight(0x9fc4ff, 0, 1.6, 2);
@@ -450,15 +451,16 @@ function updateCamera(dt) {
     camera.quaternion.copy(qTmp).multiply(Y180);
     eTmp.set(-cam.orbitPitch * 0.6 - (mode === 'cockpit' ? 0.04 : 0.02), cam.orbitYaw, 0, 'YXZ');
     camera.quaternion.multiply(qTmp.setFromEuler(eTmp));
-    fov = (mode === 'cockpit' ? 68 : 66) + Math.min(10, v.speed * 0.2);
+    fov = (mode === 'cockpit' ? 58 : 66) + Math.min(8, v.speed * 0.16);
   }
-  fill.position.copy(camera.position);
+  // from above the camera, so its highlight lands on the roof, not the boot lid
+  fill.position.copy(camera.position).y += 4;
   fill.target.position.set(v.x, 0.7, v.z);
   fill.intensity = inside ? 0 : mode === 'menu' ? 12 : 40;
   if (m.cockpit) {
     const ck = m.cockpit;
     ck.update();
-    ck.fill.intensity = mode === 'cockpit' ? 0.8 : 0;
+    ck.fill.intensity = mode === 'cockpit' ? 1.9 : 0;
     ck.cluster.t -= dt;
     if (mode === 'cockpit' && ck.cluster.t <= 0) {
       ck.cluster.t = 1 / 30;
@@ -796,7 +798,7 @@ async function boot() {
   bootEl.textContent = 'Загрузка неба и моделей…';
   gfx.setQuality(state.gfx);
   await Promise.all([
-    gfx.loadSky('assets/hdri/night_sky_2k.hdr', { background: 0.1, env: 0.14 }).catch((e) => console.warn('HDRI', e)),
+    gfx.loadSky('assets/hdri/night_sky_2k.hdr', { background: 0, env: 0.12 }).catch((e) => console.warn('HDRI', e)),
     loadCarModels(CAR_ORDER, CAR_DEFS).then((t) => { for (const tpl of Object.values(t)) prewarmDents(tpl.fit); }).catch((e) => console.warn('models', e)),
   ]);
   newWorld();
@@ -806,7 +808,7 @@ async function boot() {
   showOnly('menu');
   bootEl.remove();
   // handy for debugging from the console: zimnik.tick(1/60) advances one frame
-  window.zimnik = { game, state, scene, camera, renderer, gfx, tick, keys, cam, renderMirror };
+  window.zimnik = { game, state, scene, camera, renderer, gfx, tick, keys, cam, renderMirror, restartRun };
   requestAnimationFrame(frame);
 }
 boot();
